@@ -1,0 +1,62 @@
+name: Build Android14 GKI 6.1 Kernel
+run-name: GKI android14-6.1 Build
+on:
+  workflow_dispatch:
+    inputs:
+      LTO_MODE:
+        description: LTO优化 thin/full/none
+        required: true
+        default: thin
+        type: choice
+        options:
+          - thin
+          - full
+          - none
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: 清理磁盘空间
+        uses: endersonmenezes/free-disk-space@v3
+        with:
+          remove_android: true
+
+      - name: 安装依赖
+        run: |
+          sudo apt update
+          sudo apt install -y git bc flex bison libssl-dev libelf-dev zip unzip wget rsync
+
+      - name: 拉取 android14-6.1 GKI common内核
+        run: |
+          git clone --depth=1 -b android14-6.1 https://android.googlesource.com/kernel/common kernel
+          cd kernel
+
+      - name: 下载匹配 A14-6.1 Clang r487747c
+        run: |
+          mkdir clang
+          cd clang
+          wget https://dl.google.com/android/ndk/clang/clang-r487747c-linux-x86_64.tar.gz
+          tar xf clang-r487747c-linux-x86_64.tar.gz
+          echo "CLANG_PATH=$PWD/clang-r487747c/bin" >> $GITHUB_ENV
+
+      - name: 编译GKI内核
+        working-directory: ./kernel
+        env:
+          LTO: ${{ github.event.inputs.LTO_MODE }}
+          BUILD_CONFIG: common/build.config.gki.aarch64
+        run: |
+          PATH=${{ env.CLANG_PATH }}:${PATH} build/build.sh -j$(nproc)
+
+      - name: 打包镜像
+        run: |
+          cd kernel/out/android14-6.1/common/dist
+          zip -r gki-output.zip *
+          mv gki-output.zip ../../../../
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: GKI-a14-6.1
+          path: kernel/gki-output.zip
